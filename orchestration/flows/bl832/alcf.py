@@ -469,7 +469,7 @@ def alcf_recon_flow(
                         path=Path(config.beegfs_scratch.root_path+scratch_path_zarr),
                         prefix="beamlines/bl832/scratch",
                         overwrite=False,
-                        tags=["8.3.2", folder_name],
+                        tags=["bl832", folder_name.split("_")[0]],
                     )
                 else:
                     logger.error("Failed to transfer Zarr to beegfs, skipping registration to Tiled.")

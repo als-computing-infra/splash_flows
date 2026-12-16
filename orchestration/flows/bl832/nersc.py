@@ -1908,12 +1908,14 @@ def nersc_recon_flow(
     nersc_to_beegfs_zarr_future.result()
     logger.info("All transfers complete.")
 
+    proposal_id = folder_name.split("_")[0]  # "BLS-00662_dyparkinson" -> "BLS-00662"
+
     # Register the reconstructed TIFFs in tiled
     register_file_to_tiled(
         path=Path(config.beegfs_scratch.root_path+tiff_file_path),
         prefix="beamlines/bl832/scratch",
         overwrite=False,
-        tags=["scratch", "bl832"],
+        tags=["bl832", proposal_id],
     )
 
     # Register the reconstructed ZARRs in tiled
@@ -1921,7 +1923,7 @@ def nersc_recon_flow(
         path=Path(config.beegfs_scratch.root_path+zarr_file_path),
         prefix="beamlines/bl832/scratch",
         overwrite=False,
-        tags=["8.3.2", folder_name],
+        tags=["bl832", proposal_id],
     )
 
     logger.info("Scheduling pruning tasks.")
