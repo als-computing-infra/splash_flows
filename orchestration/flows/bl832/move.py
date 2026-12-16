@@ -179,7 +179,7 @@ def process_new_832_file_task(
     #     path=Path(config.beegfs_raw.root_path+relative_path),
     #     prefix="beamlines/bl832/raw",
     #     overwrite=False,
-    #     tags=["raw", "8.3.2"],
+    #     tags=["bl832", Path(file_path).parent.name.split("_")[0]],
     # )
     # TODO: find proposal id in h5, make that a tag
 

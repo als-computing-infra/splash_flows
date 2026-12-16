@@ -5,19 +5,12 @@ real task engine is exercised, but Tiled itself is mocked — no real Tiled
 server, no network calls.
 
 Coverage:
-  - ``register_file_to_tiled``: h5/zarr branch, TIFF directory branch,
-    no-tags skip, ``str`` path coercion, missing-entry warning, register failure.
-  - ``_apply_tags``: existing access_blob (replace), no blob (add), tag
-    deduplication, ``patch_metadata`` failure swallowed.
-  - ``check_tags``: h5 ok, h5 tag-missing, TIFF dir uses first child,
-    no access_blob, missing entry raises ``KeyError``.
+  - ``register_file_to_tiled``: h5, zarr and TIFF-directory registration with
+    access tags, ``str`` path coercion, existing entries (tag merge, no-op,
+    overwrite), failure propagation, missing prefix.
+  - ``check_tags``: tags present, tag missing, TIFF directory keyed by name,
+    no tags, missing entry raises ``KeyError``.
   - ``register_to_tiled`` flow: delegates with the right args, coerces ``str``.
-
-The async/sync bridge inside ``register_file_to_tiled`` (``run_coro_as_sync``
-calling Tiled's async ``register``) is exercised on every happy path: tests
-patch ``register`` as an ``AsyncMock`` and let ``run_coro_as_sync`` actually
-drive it. The error-path test patches ``run_coro_as_sync`` directly to inject
-a failure.
 """
 import warnings
 
@@ -26,7 +19,6 @@ import pytest
 from pytest_mock import MockFixture
 
 from orchestration.tiled import (
-    _apply_tags,
     check_tags,
     register_file_to_tiled,
     register_to_tiled,
@@ -65,25 +57,39 @@ class MockNode:
     ``build_prefix_chain`` helper below.
     """
 
-    def __init__(self, access_blob=None, uri="http://tiled.test/node"):
-        self.access_blob = access_blob
+    def __init__(self, access_tags=None, uri="http://tiled.test/node"):
+        self.access_tags = list(access_tags or [])
         self.uri = uri
         self._children: dict[str, "MockNode"] = {}
-        self.patch_calls: list[dict] = []
+        self.register_calls: list[dict] = []
+        self.update_calls: list[dict] = []
+        self.delete_calls: list[dict] = []
 
     def add_child(self, key: str, node: "MockNode") -> "MockNode":
         self._children[key] = node
+        node._parent, node._key = self, key
         return node
 
     def __getitem__(self, key):
-        # Strict: missing keys raise like a real Tiled node would
         return self._children[key]
 
     def __iter__(self):
         return iter(self._children)
 
-    def patch_metadata(self, **kwargs):
-        self.patch_calls.append(kwargs)
+    def __contains__(self, key):
+        return key in self._children
+
+    def register(self, *uris, key=None, access_tags=None):
+        self.register_calls.append({"uris": uris, "key": key, "access_tags": access_tags})
+        return self.add_child(key, MockNode(access_tags=access_tags))
+
+    def update_metadata(self, access_tags=None):
+        self.update_calls.append({"access_tags": access_tags})
+        self.access_tags = list(access_tags)
+
+    def delete(self, **kwargs):
+        self.delete_calls.append(kwargs)
+        del self._parent._children[self._key]
 
 
 def build_prefix_chain(segments: list[str], leaf: MockNode) -> MockNode:
@@ -101,73 +107,17 @@ def build_prefix_chain(segments: list[str], leaf: MockNode) -> MockNode:
 
 
 # ---------------------------------------------------------------------------
-# _apply_tags
+# register_file_to_tiled — happy paths
 # ---------------------------------------------------------------------------
 
-def test_apply_tags_uses_add_op_when_no_existing_blob():
-    """No access_blob present → JSON Patch op is ``add``."""
-    node = MockNode(access_blob=None)
-    _apply_tags(entry_node=node, tags=["bl832"])
-
-    assert len(node.patch_calls) == 1
-    patch = node.patch_calls[0]["access_blob_patch"][0]
-    assert patch["op"] == "add"
-    assert patch["path"] == ""
-    assert set(patch["value"]["tags"]) == {"bl832"}
-
-
-def test_apply_tags_uses_replace_op_when_blob_exists():
-    """Existing access_blob → op is ``replace`` and tags are merged."""
-    node = MockNode(access_blob={"tags": ["existing"]})
-    _apply_tags(entry_node=node, tags=["bl832"])
-
-    patch = node.patch_calls[0]["access_blob_patch"][0]
-    assert patch["op"] == "replace"
-    assert set(patch["value"]["tags"]) == {"existing", "bl832"}
-
-
-def test_apply_tags_deduplicates_overlapping_tags():
-    """Tag merging is a set union, so overlap doesn't produce duplicates."""
-    node = MockNode(access_blob={"tags": ["bl832", "old"]})
-    _apply_tags(entry_node=node, tags=["bl832", "new"])
-
-    patch = node.patch_calls[0]["access_blob_patch"][0]
-    merged = patch["value"]["tags"]
-    assert set(merged) == {"bl832", "old", "new"}
-    assert len(merged) == 3  # no duplicates
-
-
-def test_apply_tags_swallows_patch_metadata_failure(mocker: MockFixture):
-    """If ``patch_metadata`` raises, ``_apply_tags`` logs but does not propagate."""
-    node = MockNode(access_blob={"tags": []})
-    mock_patch_metadata = mocker.patch.object(
-        node, "patch_metadata", side_effect=RuntimeError("permission denied")
-    )
-
-    # Should not raise
-    _apply_tags(entry_node=node, tags=["bl832"])
-
-    # Verify the call actually happened — the test is about swallowing, not skipping
-    mock_patch_metadata.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# register_file_to_tiled — happy paths (exercise run_coro_as_sync bridge)
-# ---------------------------------------------------------------------------
-
-def test_register_h5_with_tags_applies_to_stem(mocker: MockFixture, tmp_path):
-    """For an .h5 file, the entry keyed by ``path.stem`` should be tagged."""
+def test_register_h5_registers_with_tags(mocker: MockFixture, tmp_path):
+    """An .h5 file is registered once, keyed by its full name, with its tags."""
     h5 = tmp_path / "scan.h5"
     h5.touch()
 
-    entry_node = MockNode(access_blob=None)
     prefix_node = MockNode()
-    prefix_node.add_child("scan", entry_node)
     client = build_prefix_chain(["beamlines", "bl832", "raw"], prefix_node)
-
-    fake_register = mocker.AsyncMock(return_value=None)
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
-    mocker.patch("orchestration.tiled.register", fake_register)
 
     register_file_to_tiled(
         path=h5,
@@ -175,25 +125,20 @@ def test_register_h5_with_tags_applies_to_stem(mocker: MockFixture, tmp_path):
         tags=["raw", "bl832"],
     )
 
-    fake_register.assert_awaited_once()
-    assert len(entry_node.patch_calls) == 1
-    tags_written = entry_node.patch_calls[0]["access_blob_patch"][0]["value"]["tags"]
-    assert set(tags_written) == {"raw", "bl832"}
+    assert prefix_node.register_calls == [
+        {"uris": (h5,), "key": "scan.h5", "access_tags": ["raw", "bl832"]}
+    ]
+    assert prefix_node.update_calls == []
 
 
-def test_register_zarr_with_tags_applies_to_stem(mocker: MockFixture, tmp_path):
-    """A .zarr store follows the same stem-keyed lookup as .h5."""
+def test_register_zarr_registers_with_tags(mocker: MockFixture, tmp_path):
+    """A .zarr store is registered as a single entry keyed by its full name."""
     zarr = tmp_path / "sample.zarr"
-    # Real .zarr is a directory, but the code path is suffix-driven, so a file is fine
-    zarr.touch()
+    zarr.mkdir()
 
-    entry_node = MockNode(access_blob=None)
     prefix_node = MockNode()
-    prefix_node.add_child("sample", entry_node)
     client = build_prefix_chain(["beamlines", "bl832", "scratch"], prefix_node)
-
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
-    mocker.patch("orchestration.tiled.register", mocker.AsyncMock(return_value=None))
 
     register_file_to_tiled(
         path=zarr,
@@ -201,68 +146,61 @@ def test_register_zarr_with_tags_applies_to_stem(mocker: MockFixture, tmp_path):
         tags=["bl832"],
     )
 
-    assert len(entry_node.patch_calls) == 1
+    assert prefix_node.register_calls == [
+        {"uris": (zarr,), "key": "sample.zarr", "access_tags": ["bl832"]}
+    ]
 
 
-def test_register_no_tags_skips_apply_tags(mocker: MockFixture, tmp_path):
-    """When ``tags`` is None/empty, the tag-application branch is skipped entirely."""
+def test_register_no_tags_passes_none(mocker: MockFixture, tmp_path):
+    """With no tags and no prefix, the file is registered at the root with ``access_tags=None``."""
     h5 = tmp_path / "scan.h5"
     h5.touch()
 
-    prefix_node = MockNode()
-    mocker.patch("orchestration.tiled.from_uri", return_value=prefix_node)
-    fake_register = mocker.AsyncMock(return_value=None)
-    mocker.patch("orchestration.tiled.register", fake_register)
+    root = MockNode()
+    mocker.patch("orchestration.tiled.from_uri", return_value=root)
 
     register_file_to_tiled(path=h5)
 
-    fake_register.assert_awaited_once()
-    assert prefix_node.patch_calls == []
+    assert root.register_calls == [
+        {"uris": (h5,), "key": "scan.h5", "access_tags": None}
+    ]
 
 
 def test_register_string_path_is_coerced(mocker: MockFixture, tmp_path):
     """Passing ``path`` as a ``str`` must be coerced to ``Path``.
 
-    Regression test: without ``Path(path)``, the ``path.is_dir()`` and
-    ``path.suffix`` calls explode with ``AttributeError``.
+    Regression test: without ``Path(path)``, the ``path.name`` and
+    ``path.is_dir()`` calls explode with ``AttributeError``.
     """
     h5 = tmp_path / "scan.h5"
     h5.touch()
 
-    entry_node = MockNode(access_blob=None)
     prefix_node = MockNode()
-    prefix_node.add_child("scan", entry_node)
     client = build_prefix_chain(["beamlines", "bl832", "raw"], prefix_node)
-
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
-    mocker.patch("orchestration.tiled.register", mocker.AsyncMock(return_value=None))
 
-    # Pass a string, not a Path — would fail without the Path(path) coercion
     register_file_to_tiled(
         path=str(h5),
         prefix="beamlines/bl832/raw",
         tags=["raw"],
     )
 
-    assert len(entry_node.patch_calls) == 1
+    assert prefix_node.register_calls == [
+        {"uris": (h5,), "key": "scan.h5", "access_tags": ["raw"]}
+    ]
 
 
-def test_register_tiff_dir_tags_each_child(mocker: MockFixture, tmp_path):
-    """A directory with no suffix should tag every child under the prefix node."""
+def test_register_tiff_dir_registers_one_stack(mocker: MockFixture, tmp_path):
+    """A directory with no suffix is registered as one entry made of its sorted TIFFs."""
     tiff_dir = tmp_path / "tiffs"
     tiff_dir.mkdir()
-    (tiff_dir / "frame_0000.tiff").touch()
     (tiff_dir / "frame_0001.tiff").touch()
+    (tiff_dir / "frame_0000.tif").touch()
+    (tiff_dir / "notes.txt").touch()  # non-TIFF files are left out
 
-    child_a = MockNode(access_blob=None)
-    child_b = MockNode(access_blob=None)
     prefix_node = MockNode()
-    prefix_node.add_child("frame_0000", child_a)
-    prefix_node.add_child("frame_0001", child_b)
     client = build_prefix_chain(["beamlines", "bl832", "scratch"], prefix_node)
-
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
-    mocker.patch("orchestration.tiled.register", mocker.AsyncMock(return_value=None))
 
     register_file_to_tiled(
         path=tiff_dir,
@@ -270,56 +208,143 @@ def test_register_tiff_dir_tags_each_child(mocker: MockFixture, tmp_path):
         tags=["bl832"],
     )
 
-    assert len(child_a.patch_calls) == 1
-    assert len(child_b.patch_calls) == 1
+    assert prefix_node.register_calls == [
+        {
+            "uris": (tiff_dir / "frame_0000.tif", tiff_dir / "frame_0001.tiff"),
+            "key": "tiffs",
+            "access_tags": ["bl832"],
+        }
+    ]
 
 
-# ---------------------------------------------------------------------------
-# register_file_to_tiled — edge cases
-# ---------------------------------------------------------------------------
-
-def test_register_missing_entry_after_register_logs_warning(mocker: MockFixture, tmp_path):
-    h5 = tmp_path / "missing.h5"
-    h5.touch()
+def test_register_tiff_dir_and_zarr_get_distinct_keys(mocker: MockFixture, tmp_path):
+    """``rec_x/`` and ``rec_x.zarr`` under the same prefix must not collide."""
+    tiff_dir = tmp_path / "rec_x"
+    tiff_dir.mkdir()
+    (tiff_dir / "rec_x_0000.tiff").touch()
+    zarr = tmp_path / "rec_x.zarr"
+    zarr.mkdir()
 
     prefix_node = MockNode()
-    prefix_node.add_child("other-entry", MockNode())
-    client = build_prefix_chain(["beamlines", "bl832", "raw"], prefix_node)
-
+    client = build_prefix_chain(["beamlines", "bl832", "scratch"], prefix_node)
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
-    mocker.patch("orchestration.tiled.register", mocker.AsyncMock(return_value=None))
 
-    # Patch the specific logger instance returned by get_run_logger
-    # rather than the function itself, to avoid Prefect engine confusion
-    import logging
-    mock_logger = mocker.MagicMock(spec=logging.Logger)
-    mocker.patch("orchestration.tiled.get_run_logger", return_value=mock_logger)
+    register_file_to_tiled(path=tiff_dir, prefix="beamlines/bl832/scratch", tags=["bl832"])
+    register_file_to_tiled(path=zarr, prefix="beamlines/bl832/scratch", tags=["bl832"])
+
+    assert [call["key"] for call in prefix_node.register_calls] == ["rec_x", "rec_x.zarr"]
+    assert sorted(prefix_node) == ["rec_x", "rec_x.zarr"]
+
+
+# ---------------------------------------------------------------------------
+# register_file_to_tiled — entry already registered
+# ---------------------------------------------------------------------------
+
+def test_register_existing_entry_merges_new_tags(mocker: MockFixture, tmp_path):
+    """An existing entry is not re-registered; missing tags are merged onto it."""
+    h5 = tmp_path / "scan.h5"
+    h5.touch()
+
+    entry_node = MockNode(access_tags=["raw"])
+    prefix_node = MockNode()
+    prefix_node.add_child("scan.h5", entry_node)
+    client = build_prefix_chain(["beamlines", "bl832", "raw"], prefix_node)
+    mocker.patch("orchestration.tiled.from_uri", return_value=client)
 
     register_file_to_tiled(
         path=h5,
         prefix="beamlines/bl832/raw",
-        tags=["raw"],
+        tags=["bl832", "raw"],
     )
 
-    mock_logger.warning.assert_called_once()
-    warning_msg = mock_logger.warning.call_args[0][0]
-    assert "missing" in warning_msg
-    assert "other-entry" in warning_msg
+    assert prefix_node.register_calls == []
+    assert entry_node.update_calls == [{"access_tags": ["bl832", "raw"]}]
+    assert entry_node.delete_calls == []
 
 
-def test_register_raises_runtime_error_on_failure(mocker: MockFixture, tmp_path):
+def test_register_existing_entry_with_same_tags_is_a_no_op(mocker: MockFixture, tmp_path):
+    """Re-running with tags the entry already has changes nothing."""
     h5 = tmp_path / "scan.h5"
     h5.touch()
 
-    mocker.patch("orchestration.tiled.from_uri", return_value=MockNode())
-    mocker.patch("orchestration.tiled.register", return_value=None)  # plain MagicMock, not AsyncMock
-    mocker.patch(
-        "orchestration.tiled.run_coro_as_sync",
-        side_effect=Exception("connection refused"),
+    entry_node = MockNode(access_tags=["raw", "bl832"])
+    prefix_node = MockNode()
+    prefix_node.add_child("scan.h5", entry_node)
+    client = build_prefix_chain(["beamlines", "bl832", "raw"], prefix_node)
+    mocker.patch("orchestration.tiled.from_uri", return_value=client)
+
+    register_file_to_tiled(
+        path=h5,
+        prefix="beamlines/bl832/raw",
+        tags=["bl832", "raw"],
     )
 
-    with pytest.raises(RuntimeError, match="Failed to register .* connection refused"):
-        register_file_to_tiled(path=h5)
+    assert prefix_node.register_calls == []
+    assert entry_node.update_calls == []
+    assert entry_node.delete_calls == []
+    assert "scan.h5" in prefix_node
+
+
+def test_register_overwrite_deletes_then_registers(mocker: MockFixture, tmp_path):
+    """``overwrite=True`` removes the existing catalog entry and registers afresh."""
+    h5 = tmp_path / "scan.h5"
+    h5.touch()
+
+    old_entry = MockNode(access_tags=["old"])
+    prefix_node = MockNode()
+    prefix_node.add_child("scan.h5", old_entry)
+    client = build_prefix_chain(["beamlines", "bl832", "raw"], prefix_node)
+    mocker.patch("orchestration.tiled.from_uri", return_value=client)
+
+    register_file_to_tiled(
+        path=h5,
+        prefix="beamlines/bl832/raw",
+        overwrite=True,
+        tags=["raw"],
+    )
+
+    assert old_entry.delete_calls == [{"recursive": True, "external_only": True}]
+    assert prefix_node.register_calls == [
+        {"uris": (h5,), "key": "scan.h5", "access_tags": ["raw"]}
+    ]
+    assert prefix_node["scan.h5"] is not old_entry
+    assert prefix_node["scan.h5"].access_tags == ["raw"]
+
+
+# ---------------------------------------------------------------------------
+# register_file_to_tiled — failures
+# ---------------------------------------------------------------------------
+
+def test_register_failure_propagates(mocker: MockFixture, tmp_path):
+    """A rejected registration (e.g. an undefined tag) is raised, not swallowed."""
+    h5 = tmp_path / "scan.h5"
+    h5.touch()
+
+    prefix_node = MockNode()
+    client = build_prefix_chain(["beamlines", "bl832", "raw"], prefix_node)
+    mocker.patch("orchestration.tiled.from_uri", return_value=client)
+    mocker.patch.object(
+        prefix_node, "register", side_effect=ValueError("tag='nope' is not defined")
+    )
+
+    with pytest.raises(ValueError, match="is not defined"):
+        register_file_to_tiled(
+            path=h5,
+            prefix="beamlines/bl832/raw",
+            tags=["nope"],
+        )
+
+
+def test_register_missing_prefix_raises_key_error(mocker: MockFixture, tmp_path):
+    """The prefix containers must already exist; a missing one raises ``KeyError``."""
+    h5 = tmp_path / "scan.h5"
+    h5.touch()
+
+    client = build_prefix_chain(["beamlines"], MockNode())
+    mocker.patch("orchestration.tiled.from_uri", return_value=client)
+
+    with pytest.raises(KeyError):
+        register_file_to_tiled(path=h5, prefix="beamlines/bl832/raw", tags=["raw"])
 
 
 # ---------------------------------------------------------------------------
@@ -331,9 +356,9 @@ def test_check_tags_returns_true_when_all_expected_present(mocker: MockFixture, 
     h5 = tmp_path / "scan.h5"
     h5.touch()
 
-    entry_node = MockNode(access_blob={"tags": ["bl832", "raw", "extra"]})
+    entry_node = MockNode(access_tags=["bl832", "raw", "extra"])
     prefix_node = MockNode()
-    prefix_node.add_child("scan", entry_node)
+    prefix_node.add_child("scan.h5", entry_node)
     client = build_prefix_chain(["beamlines"], prefix_node)
 
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
@@ -353,9 +378,9 @@ def test_check_tags_returns_false_when_tag_missing(mocker: MockFixture, tmp_path
     h5 = tmp_path / "scan.h5"
     h5.touch()
 
-    entry_node = MockNode(access_blob={"tags": ["bl832"]})
+    entry_node = MockNode(access_tags=["bl832"])
     prefix_node = MockNode()
-    prefix_node.add_child("scan", entry_node)
+    prefix_node.add_child("scan.h5", entry_node)
     client = build_prefix_chain(["beamlines"], prefix_node)
 
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
@@ -370,15 +395,16 @@ def test_check_tags_returns_false_when_tag_missing(mocker: MockFixture, tmp_path
     assert actual == ["bl832"]
 
 
-def test_check_tags_tiff_dir_uses_first_child(mocker: MockFixture, tmp_path):
-    """For a TIFF dir, ``check_tags`` reads the first child of the prefix node."""
+def test_check_tags_tiff_dir_uses_directory_name(mocker: MockFixture, tmp_path):
+    """A TIFF directory is one entry keyed by the directory name."""
     tiff_dir = tmp_path / "tiffs"
     tiff_dir.mkdir()
     (tiff_dir / "frame_0000.tiff").touch()
 
-    first_child = MockNode(access_blob={"tags": ["bl832"]})
+    stack_node = MockNode(access_tags=["bl832"])
     prefix_node = MockNode()
-    prefix_node.add_child("frame_0000", first_child)
+    prefix_node.add_child("other_entry", MockNode(access_tags=["unrelated"]))
+    prefix_node.add_child("tiffs", stack_node)
     client = build_prefix_chain(["beamlines", "bl832", "scratch"], prefix_node)
 
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
@@ -393,14 +419,14 @@ def test_check_tags_tiff_dir_uses_first_child(mocker: MockFixture, tmp_path):
     assert actual == ["bl832"]
 
 
-def test_check_tags_no_access_blob_returns_empty(mocker: MockFixture, tmp_path):
-    """When ``access_blob`` is None, actual tags should be ``[]``."""
+def test_check_tags_no_tags_returns_empty(mocker: MockFixture, tmp_path):
+    """An entry with no access tags yields ``[]`` and fails the check."""
     h5 = tmp_path / "scan.h5"
     h5.touch()
 
-    entry_node = MockNode(access_blob=None)
+    entry_node = MockNode(access_tags=[])
     prefix_node = MockNode()
-    prefix_node.add_child("scan", entry_node)
+    prefix_node.add_child("scan.h5", entry_node)
     client = build_prefix_chain(["beamlines"], prefix_node)
 
     mocker.patch("orchestration.tiled.from_uri", return_value=client)
@@ -416,7 +442,7 @@ def test_check_tags_no_access_blob_returns_empty(mocker: MockFixture, tmp_path):
 
 
 def test_check_tags_missing_entry_raises_key_error(mocker: MockFixture, tmp_path):
-    """If the stem isn't present under the prefix, the lookup raises ``KeyError``."""
+    """If the entry isn't present under the prefix, the lookup raises ``KeyError``."""
     h5 = tmp_path / "missing.h5"
     h5.touch()
 

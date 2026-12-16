@@ -139,6 +139,8 @@ Specifically, from here you will need: `Tomopy_for_ALS.ipynb`, and `template_con
 
 Additionally, if you do not already have an ALCF account, [follow the steps here to request access.](https://docs.alcf.anl.gov/account-project-management/accounts-and-access/user-account-overview/)
 
+If you have not used Prefect before, it may be worthwhile to [familiarize yourself with the documentation.](https://docs.prefect.io/latest/)
+
 You will also need to update the included `.env.example` file (rename it `.env`) with particular endpoints, IDs, and secrets, which are annotated below along with the steps they correspond to:
 
 ### **.env.example**
@@ -359,6 +361,65 @@ Errors at step 2?
     If the data successfully transferred back to data832, you will find it in the following location:
         
         /data/scratch/globus_share/< folder name convention>/rec< dataset>/< tiffs>
+
+
+### Register Globus Compute Functions and Flows
+
+> **Note:** This section describes the earlier workflow, in which reconstruction and Zarr conversion were registered as Globus Flows. The current [`orchestration/flows/bl832/alcf.py`](orchestration/flows/bl832/alcf.py) submits both steps directly through the Globus Compute Executor and only reads the `globus-compute-endpoint` Secret Block, so these steps are not needed to run it. The registration scripts also store their IDs in Prefect `JSON` blocks, which were removed in Prefect 3.5, so they need updating before they will run on the Prefect version pinned in `pyproject.toml`.
+
+We can register two different Globus Compute Flows:
+
+- Reconstruction using [`scripts/init_tomopy_globus_flow.py`](scripts/init_tomopy_globus_flow.py)
+- Tiff to Zarr using [`scripts/init_tiff_to_zarr_globus_flow.py`](scripts/init_tiff_to_zarr_globus_flow.py)
+
+Registering the flows separately helps us maintain and monitor different steps in the pipeline more granularly. For each Globus Flow, we will store a `Flow ID` and a `Function ID`.
+
+#### **Register Reconstruction Globus Compute Flow**
+
+Run the following command:
+
+```bash
+python scripts/init_tomopy_globus_flow.py
+```
+
+Store the Flow and Function IDs in your `.env` file.
+
+```python
+GLOBUS_RECONSTRUCTION_FUNCTION="< UUID >"
+GLOBUS_RECONSTRUCTION_FLOW_ID="< UUID >"
+```
+
+#### **Register Tiff to Zarr Globus Compute Flow**
+
+Run the following command:
+
+```bash
+python scripts/init_tiff_to_zarr_globus_flow.py
+```
+
+Store the Flow and Function IDs in your `.env` file.
+
+```python
+GLOBUS_TIFF_TO_ZARR_FUNCTION="< UUID >"
+GLOBUS_TIFF_TO_ZARR_FLOW_ID="< UUID >"
+```
+
+An earlier version of `.env.example` used these names for the reconstruction function and flow generated in `Tomopy_for_ALS.ipynb`:
+
+```python
+GLOBUS_RECONSTRUCTION_FUNC="< Reconstruction function id >"
+GLOBUS_FLOW_ID="< Flow ID >"
+```
+
+#### **Copy `.env` variables into Prefect Secret Blocks**
+
+While it is nice to keep track of these UUIDs locally in the `.env` file, we use Prefect Secret Blocks to store these values and access them in our code. Refer to the [setup instructions](#prefect-secret-blocks) above for more information. In addition to the blocks listed there, this workflow used:
+
+        globus-reconstruction-function
+        globus-reconstruction-flow-id
+        globus-tiff-to-zarr-function
+        globus-tiff-to-zarr-flow-id
+        globus-iribeta-cgs-endpoint
 
 
 ## Schedule Pruning with Prefect Workers

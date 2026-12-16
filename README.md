@@ -32,7 +32,7 @@ PREFECT_API_KEY=<prefect_client_secret>
 
 | Name                         | Description                                                                         |  Status  | Notes |
 |------------------------------|-------------------------------------------------------------------------------------|:--------:|-------|
-| `move.py`                    | Move data from spot832 to data832, schedule pruning, and ingest into scicat         | Deployed | [Details](./docs/bl832_ALCF.md) |
+| `move.py`                    | Move data from spot832 to data832, schedule pruning, and ingest into scicat         | Deployed | [Details](./docs/mkdocs/docs/alcf832.md) |
 | `prune.py`                   | Run data pruning flows as scheduled                                                 | Deployed |       |
 | `alcf.py`                    | Run tomography reconstruction Globus Compute Flows at ALCF                          | Deployed |       |
 | `nersc.py`                   | Run tomography reconstruction using SFAPI at NERSC                                  |    WIP   |       |
@@ -111,5 +111,5 @@ Agent started! Looking for work from queue(s): <name-of-work-queue>...
 ## More specific documentation can be found in the `docs` folder:
 
 * ["Globus configuration"](./docs/globus.md)
-* ["8.3.2 ALCF Globus Flow And Reconstruction Setup"](./docs/bl832_ALCF.md)
+* ["8.3.2 ALCF Globus Flow And Reconstruction Setup"](./docs/mkdocs/docs/alcf832.md)
 * ["Data movement for BL7012"](./docs/bl7012.md)

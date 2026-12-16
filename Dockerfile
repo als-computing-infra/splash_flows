@@ -1,4 +1,4 @@
-FROM prefecthq/prefect:3.4.2-python3.13
+FROM prefecthq/prefect:3.9.8-python3.13
 
 WORKDIR /app
 
