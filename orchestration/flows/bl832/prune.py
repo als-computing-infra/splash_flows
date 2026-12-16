@@ -1,6 +1,6 @@
 import logging
 from prefect import flow, get_run_logger
-from prefect.blocks.system import JSON
+from prefect.variables import Variable
 from typing import Union
 
 from orchestration.flows.bl832.config import Config832
@@ -28,7 +28,7 @@ def prune_files(
     if config is None:
         config = Config832()
 
-    globus_settings = JSON.load("globus-settings").value
+    globus_settings = Variable.get("globus-settings", _sync=True)
     max_wait_seconds = globus_settings["max_wait_seconds"]
     flow_name = f"prune_from_{source_endpoint.name}"
     p_logger.info(f"Running flow: {flow_name}")
