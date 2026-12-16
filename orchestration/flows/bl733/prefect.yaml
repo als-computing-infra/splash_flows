@@ -1,5 +1,5 @@
 name: bl733
-prefect-version: 3.4.2
+prefect-version: 3.9.8
 deployments:
 - name: new_file_733_flow
   entrypoint: orchestration/flows/bl733/move.py:process_new_733_file_flow

@@ -1,7 +1,7 @@
 # orchestration/flows/bl832/prefect.yaml
 
 name: bl832
-prefect-version: 3.4.2
+prefect-version: 3.9.8
 
 deployments:
 # Dispatcher flow -- launches new file processing flows and downstream reconstruction
