@@ -813,6 +813,69 @@ def test_nersc_combine_segmentations_task_failure(mocker, mock_config832):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# nersc_recon_flow  (recon + multi-resolution Zarr + transfers + Tiled)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _patch_recon_flow(mocker, mock_config832, mock_recon_success, beegfs_transfer_success):
+    """Patch everything nersc_recon_flow talks to; return the mocked Tiled registration task.
+
+    Every Globus transfer succeeds except the one to beegfs, which returns
+    ``beegfs_transfer_success``.
+    """
+    from pathlib import Path
+
+    mock_config832.beegfs_mount_path = Path("/global/beegfs/beamlines/bl832")
+    mock_config832.beegfs_processed.root_path = "/processed/"
+
+    mock_controller = mocker.MagicMock()
+    mock_controller.reconstruct.return_value = mock_recon_success
+    mock_controller.build_multi_resolution.return_value = True
+    mocker.patch("orchestration.flows.bl832.nersc.get_controller", return_value=mock_controller)
+
+    def submit(**kwargs):
+        to_beegfs = kwargs["destination"] is mock_config832.beegfs_processed
+        return _make_future(mocker, beegfs_transfer_success if to_beegfs else True)
+
+    mock_globus_transfer = mocker.patch("orchestration.flows.bl832.nersc.globus_transfer_task")
+    mock_globus_transfer.submit.side_effect = submit
+
+    mocker.patch("orchestration.flows.bl832.nersc.schedule_pruning", return_value=True)
+    return mocker.patch("orchestration.flows.bl832.nersc.register_file_to_tiled")
+
+
+def test_recon_flow_registers_zarr_after_beegfs_transfer(mocker, mock_config832, mock_recon_success):
+    """A Zarr that reached beegfs is registered in Tiled from its on-disk path."""
+    from pathlib import Path
+
+    from orchestration.flows.bl832.nersc import nersc_recon_flow
+
+    mock_register = _patch_recon_flow(mocker, mock_config832, mock_recon_success, beegfs_transfer_success=True)
+
+    result = nersc_recon_flow(file_path="BLS-00761_clark/scan.h5", num_nodes=4, config=None)
+
+    assert result is True
+    mock_register.assert_called_once_with(
+        path=Path("/global/beegfs/beamlines/bl832/processed/BLS-00761_clark/recscan.zarr"),
+        prefix="beamlines/bl832/processed",
+        overwrite=False,
+        tags=["8.3.2-staff"],
+        optional_tags=["bl832", "BLS-00761"],
+    )
+
+
+def test_recon_flow_skips_tiled_when_beegfs_transfer_fails(mocker, mock_config832, mock_recon_success):
+    """A failed or timed-out beegfs transfer must not leave a Tiled entry pointing at nothing."""
+    from orchestration.flows.bl832.nersc import nersc_recon_flow
+
+    mock_register = _patch_recon_flow(mocker, mock_config832, mock_recon_success, beegfs_transfer_success=False)
+
+    result = nersc_recon_flow(file_path="BLS-00761_clark/scan.h5", num_nodes=4, config=None)
+
+    assert result is True  # the reconstruction itself succeeded
+    mock_register.assert_not_called()
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # nersc_petiole_segment_flow  (recon + SAM3 + DINOv3 + combine)
 #
 # Replaces the former nersc_forge_recon_multisegment_flow tests.

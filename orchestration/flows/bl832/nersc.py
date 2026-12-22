@@ -1915,7 +1915,7 @@ def nersc_recon_flow(
     pscratch_to_data832_tiff_future.result()
     pscratch_to_data832_zarr_future.result()
     # nersc_to_beegfs_tiff_future.result()
-    nersc_to_beegfs_zarr_future.result()
+    beegfs_zarr_success = nersc_to_beegfs_zarr_future.result()
     logger.info("All transfers complete.")
 
     proposal_id = folder_name.split("_")[0]  # "BLS-00662_dyparkinson" -> "BLS-00662"
@@ -1935,14 +1935,19 @@ def nersc_recon_flow(
     # root path ("/processed/") is relative to the Globus collection, not the filesystem.
     beegfs_processed_dir = config.beegfs_mount_path / config.beegfs_processed.root_path.strip("/")
     zarr_beegfs_path = beegfs_processed_dir / zarr_file_path
-    logger.info(f"Registering Zarr in Tiled: {zarr_beegfs_path}")
-    register_file_to_tiled(
-        path=zarr_beegfs_path,
-        prefix="beamlines/bl832/processed",
-        overwrite=False,
-        tags=["8.3.2-staff"],
-        optional_tags=["bl832", proposal_id],
-    )
+    # Only register what actually landed on beegfs: the transfer returns False,
+    # rather than raising, if it fails or times out.
+    if beegfs_zarr_success:
+        logger.info(f"Registering Zarr in Tiled: {zarr_beegfs_path}")
+        register_file_to_tiled(
+            path=zarr_beegfs_path,
+            prefix="beamlines/bl832/processed",
+            overwrite=False,
+            tags=["8.3.2-staff"],
+            optional_tags=["bl832", proposal_id],
+        )
+    else:
+        logger.error(f"Zarr transfer to beegfs failed or timed out; not registering {zarr_beegfs_path}")
 
     logger.info("Scheduling pruning tasks.")
     schedule_pruning(
