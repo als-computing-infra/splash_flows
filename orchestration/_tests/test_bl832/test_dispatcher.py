@@ -138,8 +138,8 @@ class MockConfig832:
             "beegfs_raw": MockEndpoint(
                 "mock_beegfs_raw_path", MockSecret.for_endpoint("beegfs_raw")
             ),
-            "beegfs_scratch": MockEndpoint(
-                "mock_beegfs_scratch_path", MockSecret.for_endpoint("beegfs_scratch")
+            "beegfs_processed": MockEndpoint(
+                "mock_beegfs_processed_path", MockSecret.for_endpoint("beegfs_processed")
             ),
         }
         self.tc = MockTransferClient()
@@ -149,7 +149,7 @@ class MockConfig832:
         self.alcf832_raw = self.endpoints["alcf832_raw"]
         self.alcf832_scratch = self.endpoints["alcf832_scratch"]
         self.beegfs_raw = self.endpoints["beegfs_raw"]
-        self.beegfs_scratch = self.endpoints["beegfs_scratch"]
+        self.beegfs_processed = self.endpoints["beegfs_processed"]
         self.scicat = "mock_scicat_value"
 
 

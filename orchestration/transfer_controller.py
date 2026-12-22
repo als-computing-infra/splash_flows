@@ -232,6 +232,7 @@ class GlobusTransferController(TransferController[GlobusEndpoint]):
         file_path: str = None,
         source: GlobusEndpoint = None,
         destination: GlobusEndpoint = None,
+        recursive: Optional[bool] = None,
     ) -> bool:
         """
         Copy a file from a source endpoint to a destination endpoint.
@@ -240,6 +241,8 @@ class GlobusTransferController(TransferController[GlobusEndpoint]):
             file_path (str): The path of the file to copy.
             source (GlobusEndpoint): The source endpoint.
             destination (GlobusEndpoint): The destination endpoint.
+            recursive (Optional[bool]): True if file_path is a directory to transfer
+                recursively (e.g. a Zarr store). None lets Globus work it out.
 
         Returns:
             bool: True if the transfer was successful, False otherwise.
@@ -278,6 +281,7 @@ class GlobusTransferController(TransferController[GlobusEndpoint]):
                 dest_path=dest_path,
                 max_wait_seconds=600,
                 logger=logger,
+                recursive=recursive,
             )
 
             if success:
@@ -418,7 +422,8 @@ def globus_transfer_task(
     source: GlobusEndpoint,
     destination: GlobusEndpoint,
     config: BeamlineConfig,
-    prometheus_metrics: Optional[PrometheusMetrics] = None
+    prometheus_metrics: Optional[PrometheusMetrics] = None,
+    recursive: Optional[bool] = None,
 ) -> bool:
     """
     Perform a Globus transfer task.
@@ -429,9 +434,13 @@ def globus_transfer_task(
         destination (GlobusEndpoint): The destination endpoint.
         config (BeamlineConfig): The configuration object.
         prometheus_metrics (Optional[PrometheusMetrics]): Prometheus metrics object for collecting transfer metrics.
+        recursive (Optional[bool]): True if file_path is a directory to transfer
+            recursively (e.g. a Zarr store). None lets Globus work it out.
 
     Returns:
         bool: True if the transfer was successful, False otherwise.
     """
     transfer_controller = get_transfer_controller(CopyMethod.GLOBUS, config, prometheus_metrics)
-    return transfer_controller.copy(file_path=file_path, source=source, destination=destination)
+    return transfer_controller.copy(
+        file_path=file_path, source=source, destination=destination, recursive=recursive
+    )
