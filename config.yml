@@ -139,22 +139,29 @@ globus:
       uuid: df82346e-9a15-11ea-b3c4-0ae144191ee3
       name: nersc832
 
+    # Root paths are relative to the bl832 beegfs Globus collection,
+    # which is mounted at beegfs832.mount_path (see below).
     bl832-beegfs-raw:
-      root_path: /global/beegfs/beamlines/bl832/raw/
+      root_path: /raw/
       uri: beegfs.als.lbl.gov
-      uuid: d33b5d6e-1603-414e-93cb-bcb732b7914a
+      uuid: ad1d70a4-649e-4e1a-8cd4-3074b825bd82
       name: bl832-beegfs-raw
 
-    bl832-beegfs-scratch:
-      root_path: /global/beegfs/beamlines/bl832/scratch/
+    bl832-beegfs-processed:
+      root_path: /processed/
       uri: beegfs.als.lbl.gov
-      uuid: d33b5d6e-1603-414e-93cb-bcb732b7914a
-      name: bl832-beegfs-scratch
+      uuid: ad1d70a4-649e-4e1a-8cd4-3074b825bd82
+      name: bl832-beegfs-processed
 
   globus_apps:
     als_transfer:
       client_id: ${GLOBUS_CLIENT_ID}
       client_secret: ${GLOBUS_CLIENT_SECRET}
+
+beegfs832:
+  # Where the bl832 beegfs Globus collection is mounted on the flow workers
+  # and the Tiled server. Files are registered in Tiled from under this path.
+  mount_path: /global/beegfs/beamlines/bl832
 
 harbor_images832:
   recon_image: tomorecon_nersc_mpi_hdf5@sha256:cc098a2cfb6b1632ea872a202c66cb7566908da066fd8f8c123b92fa95c2a43c

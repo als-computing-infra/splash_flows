@@ -1844,17 +1844,20 @@ def nersc_recon_flow(
     logger.info(f"NERSC reconstruction success: {success}")
 
     logger.info("Scheduling reconstruction transfers from pscratch to CFS and data832.")
+    # The reconstructed TIFFs and the Zarr store are directories, so transfer them recursively.
     pscratch_to_cfs_tiff_future = globus_transfer_task.submit(
         file_path=tiff_file_path,
         source=config.nersc832_alsdev_pscratch_scratch,
         destination=config.nersc832_alsdev_scratch,
         config=config,
+        recursive=True,
     )
     pscratch_to_data832_tiff_future = globus_transfer_task.submit(
         file_path=tiff_file_path,
         source=config.nersc832_alsdev_pscratch_scratch,
         destination=config.data832_scratch,
         config=config,
+        recursive=True,
     )
 
     logger.info("Building multi-resolution Zarrs.")
@@ -1869,34 +1872,41 @@ def nersc_recon_flow(
         source=config.nersc832_alsdev_pscratch_scratch,
         destination=config.nersc832_alsdev_scratch,
         config=config,
+        recursive=True,
     )
     pscratch_to_data832_zarr_future = globus_transfer_task.submit(
         file_path=zarr_file_path,
         source=config.nersc832_alsdev_pscratch_scratch,
         destination=config.data832_scratch,
         config=config,
+        recursive=True,
     )
 
-    logger.info("Copy from NERSC /global/cfs/cdirs/als/data_mover/8.3.2/scratch to beegfs")
+    logger.info("Copy from NERSC pscratch to beegfs processed")
 
     # Holding off on copying tiffs to beegfs for now since they are large and we may not need them all.
     # nersc_to_beegfs_tiff_future = globus_transfer_task.submit(
     #     file_path=tiff_file_path,
     #     source=config.nersc832_alsdev_pscratch_scratch,
-    #     destination=config.beegfs_scratch
+    #     destination=config.beegfs_processed,
+    #     config=config,
+    #     recursive=True,
     # )
     # Register the reconstructed TIFFs in tiled
     # register_file_to_tiled(
-    #     path=Path(config.beegfs_scratch.root_path+tiff_file_path),
-    #     prefix="beamlines/bl832/scratch",
+    #     path=config.beegfs_mount_path / config.beegfs_processed.root_path.strip("/") / tiff_file_path,
+    #     prefix="beamlines/bl832/processed",
     #     overwrite=False,
-    #     tags=["scratch", "8.3.2", folder_name],
+    #     tags=["8.3.2-staff"],
+    #     optional_tags=["bl832", folder_name.split("_")[0]],
     # )
 
     nersc_to_beegfs_zarr_future = globus_transfer_task.submit(
         file_path=zarr_file_path,
         source=config.nersc832_alsdev_pscratch_scratch,
-        destination=config.beegfs_scratch
+        destination=config.beegfs_processed,
+        config=config,
+        recursive=True,
     )
 
     # Resolve before pruning (which needs to know what landed where)
@@ -1905,24 +1915,39 @@ def nersc_recon_flow(
     pscratch_to_data832_tiff_future.result()
     pscratch_to_data832_zarr_future.result()
     # nersc_to_beegfs_tiff_future.result()
-    nersc_to_beegfs_zarr_future.result()
+    beegfs_zarr_success = nersc_to_beegfs_zarr_future.result()
     logger.info("All transfers complete.")
 
-    # Register the reconstructed TIFFs in tiled
-    register_file_to_tiled(
-        path=Path(config.beegfs_scratch.root_path+tiff_file_path),
-        prefix="beamlines/bl832/scratch",
-        overwrite=False,
-        tags=["scratch", "bl832"],
-    )
+    proposal_id = folder_name.split("_")[0]  # "BLS-00662_dyparkinson" -> "BLS-00662"
 
-    # Register the reconstructed ZARRs in tiled
-    register_file_to_tiled(
-        path=Path(config.beegfs_scratch.root_path+zarr_file_path),
-        prefix="beamlines/bl832/scratch",
-        overwrite=False,
-        tags=["8.3.2", folder_name],
-    )
+    # Register the reconstructed TIFFs in tiled
+    # register_file_to_tiled(
+    #     path=config.beegfs_mount_path / config.beegfs_processed.root_path.strip("/") / tiff_file_path,
+    #     prefix="beamlines/bl832/processed",
+    #     overwrite=False,
+    #     tags=["8.3.2-staff"],
+    #     optional_tags=["bl832", proposal_id],
+    # )
+
+    # Register the reconstructed ZARRs in tiled.
+    # "bl832" and the proposal are applied only if they are defined on the Tiled server.
+    # Tiled reads from the filesystem, so build the path on the beegfs mount: the endpoint's
+    # root path ("/processed/") is relative to the Globus collection, not the filesystem.
+    beegfs_processed_dir = config.beegfs_mount_path / config.beegfs_processed.root_path.strip("/")
+    zarr_beegfs_path = beegfs_processed_dir / zarr_file_path
+    # Only register what actually landed on beegfs: the transfer returns False,
+    # rather than raising, if it fails or times out.
+    if beegfs_zarr_success:
+        logger.info(f"Registering Zarr in Tiled: {zarr_beegfs_path}")
+        register_file_to_tiled(
+            path=zarr_beegfs_path,
+            prefix="beamlines/bl832/processed",
+            overwrite=False,
+            tags=["8.3.2-staff"],
+            optional_tags=["bl832", proposal_id],
+        )
+    else:
+        logger.error(f"Zarr transfer to beegfs failed or timed out; not registering {zarr_beegfs_path}")
 
     logger.info("Scheduling pruning tasks.")
     schedule_pruning(

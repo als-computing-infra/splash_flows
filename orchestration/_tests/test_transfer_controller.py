@@ -178,6 +178,33 @@ def test_globus_transfer_controller_copy_success(
         assert "max_wait_seconds" in called_kwargs
 
 
+def test_globus_transfer_controller_copy_passes_recursive(
+    mock_config832, mock_globus_endpoint, mocker: MockFixture, transfer_controller_module
+):
+    """
+    copy() forwards recursive to start_transfer, and leaves it as None by default.
+    """
+    GlobusTransferController = transfer_controller_module["GlobusTransferController"]
+    mocker.patch('prefect.blocks.system.Secret.load', return_value=MockSecret())
+
+    with patch("orchestration.transfer_controller.start_transfer", return_value=(True, "mock-task-id")) as mock_start_transfer:
+        controller = GlobusTransferController(mock_config832)
+        controller.copy(
+            file_path="some_dir/rec_sample.zarr",
+            source=mock_globus_endpoint,
+            destination=mock_globus_endpoint,
+            recursive=True,
+        )
+        controller.copy(
+            file_path="some_dir/test_file.txt",
+            source=mock_globus_endpoint,
+            destination=mock_globus_endpoint,
+        )
+
+    recursive_values = [call.kwargs["recursive"] for call in mock_start_transfer.call_args_list]
+    assert recursive_values == [True, None]
+
+
 def test_globus_transfer_controller_copy_failure(
     mock_config832, mock_globus_endpoint, mocker: MockFixture, transfer_controller_module
 ):

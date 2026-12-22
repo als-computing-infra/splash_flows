@@ -21,10 +21,10 @@ Here is the current structure of this repository:
     ├── create_deployments_832_nersc.sh
     ├── docs
     │   ├── bl7012.md
-    │   ├── bl832_ALCF.md
     │   ├── globus.md
     │   └── mkdocs
     │       ├── docs
+    │       │   ├── alcf832.md
     │       │   ├── configuration.md
     │       │   ├── getting_started.md
     │       │   ├── glossary.md

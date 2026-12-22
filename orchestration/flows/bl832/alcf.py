@@ -460,16 +460,21 @@ def alcf_recon_flow(
                 beegfs_zarr_transfer_success = transfer_controller.copy(
                     file_path=scratch_path_zarr,
                     source=config.alcf832_scratch,
-                    destination=config.beegfs_scratch
+                    destination=config.beegfs_processed
                 )
 
                 if beegfs_zarr_transfer_success:
                     logger.info("Successfully transferred Zarr to beegfs. Now ingesting to Tiled.")
+                    # Tiled reads from the filesystem, so build the path on the beegfs mount: the endpoint's
+                    # root path ("/processed/") is relative to the Globus collection, not the filesystem.
+                    beegfs_processed_dir = config.beegfs_mount_path / config.beegfs_processed.root_path.strip("/")
+                    # "bl832" and the proposal are applied only if they are defined on the Tiled server.
                     register_file_to_tiled(
-                        path=Path(config.beegfs_scratch.root_path+scratch_path_zarr),
-                        prefix="beamlines/bl832/scratch",
+                        path=beegfs_processed_dir / scratch_path_zarr,
+                        prefix="beamlines/bl832/processed",
                         overwrite=False,
-                        tags=["8.3.2", folder_name],
+                        tags=["8.3.2-staff"],
+                        optional_tags=["bl832", folder_name.split("_")[0]],
                     )
                 else:
                     logger.error("Failed to transfer Zarr to beegfs, skipping registration to Tiled.")

@@ -176,10 +176,11 @@ def process_new_832_file_task(
     # logger.info(f"File successfully transferred from data832 to beegfs {file_path}")
 
     # register_file_to_tiled(
-    #     path=Path(config.beegfs_raw.root_path+relative_path),
+    #     path=config.beegfs_mount_path / config.beegfs_raw.root_path.strip("/") / relative_path,
     #     prefix="beamlines/bl832/raw",
     #     overwrite=False,
-    #     tags=["raw", "8.3.2"],
+    #     tags=["8.3.2-staff"],
+    #     optional_tags=["bl832", Path(file_path).parent.name.split("_")[0]],
     # )
     # TODO: find proposal id in h5, make that a tag
 

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from globus_sdk import TransferClient
 
 from orchestration.config import BeamlineConfig
@@ -28,7 +30,9 @@ class Config832(BeamlineConfig):
         self.alcf832_raw = self.endpoints["alcf832_raw"]
         self.alcf832_scratch = self.endpoints["alcf832_scratch"]
         self.beegfs_raw = self.endpoints["bl832-beegfs-raw"]
-        self.beegfs_scratch = self.endpoints["bl832-beegfs-scratch"]
+        self.beegfs_processed = self.endpoints["bl832-beegfs-processed"]
+        # Local mount point of the beegfs Globus collection
+        self.beegfs_mount_path = Path(self.config["beegfs832"]["mount_path"])
         # SciCat
         self.scicat = self.config["scicat"]
         # MLflow

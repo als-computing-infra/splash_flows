@@ -111,7 +111,26 @@ def start_transfer(
     dest_path: str,
     max_wait_seconds=600,
     logger=logger,
+    recursive: Optional[bool] = None,
 ):
+    """
+    Submit a Globus transfer and wait for it to finish.
+
+    Args:
+        transfer_client (TransferClient): The Globus transfer client.
+        source_endpoint (GlobusEndpoint): The source endpoint.
+        source_path (str): Path on the source endpoint.
+        dest_endpoint (GlobusEndpoint): The destination endpoint.
+        dest_path (str): Path on the destination endpoint.
+        max_wait_seconds (int): How long to wait for the transfer to finish.
+        logger: Logger to report progress to.
+        recursive (Optional[bool]): True if source_path is a directory to transfer
+            recursively (e.g. a Zarr store), False if it is a single file.
+            None lets Globus work it out from the source path.
+
+    Returns:
+        tuple: (success, task_id) for the submitted transfer.
+    """
     source_path = Path(source_path)
     label = source_path.stem
     tdata = TransferData(
@@ -127,7 +146,7 @@ def start_transfer(
             relative_path = item.relative_to(source_path.parent)
             tdata.add_item(str(item), os.path.join(dest_path, str(relative_path)))
     else:
-        tdata.add_item(str(source_path), dest_path)
+        tdata.add_item(str(source_path), dest_path, recursive=recursive)
     logger.info(
         f"starting transfer {source_endpoint.uri}:{source_path} to {dest_endpoint.uri}:{dest_path}"
     )

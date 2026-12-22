@@ -4,10 +4,10 @@ import time
 from typing import cast
 
 from prefect import Flow, flow, get_run_logger
-from prefect.logging.loggers import flow_run_logger
 from prefect.client.schemas.objects import FlowRun, State
-from prefect.blocks.system import JSON
+from prefect.logging.loggers import flow_run_logger
 from prefect.runtime import flow_run
+from prefect.variables import Variable
 from sfapi_client import Client as SFAPI_Client
 from sfapi_client.compute import Machine
 from sfapi_client.jobs import JobState, TERMINAL_STATES, JobSacct
@@ -111,7 +111,6 @@ class NerscStreamingMixin:
         home_dir = f"/global/homes/{user.name[0]}/{user.name}"
         DATA_DIR = f"{pscratch_path}/streaming_reconstructions"
         DOTENV_FILE = f"{home_dir}/gits/als-epics-streaming/operators/832/recon/.env"
-        
 
         total_seconds = int(walltime.total_seconds())
         hours = total_seconds // 3600
@@ -160,12 +159,12 @@ podman-hpc run --rm \
 def cancellation_hook(flow: Flow, flow_run: FlowRun, state: State):
     logger = flow_run_logger(flow_run, flow)
     block_name = f"{flow_run.id}-metadata"
-    try:
-        meta = JSON.load(name=block_name)
-    except ValueError:
-        logger.exception("No metadata found for this flow run")
+    meta = Variable.get(block_name, _sync=True)
+    if meta is None:
+        logger.error("No metadata found for this flow run")
         return
-    job_id = meta.value.get("job_id")
+
+    job_id = meta.get("job_id")
     if not job_id:
         logger.info("No job ID found in metadata")
         return
@@ -179,13 +178,16 @@ def cancellation_hook(flow: Flow, flow_run: FlowRun, state: State):
     logger.info(f"Successfully requested cancellation for job {job_id}")
 
     # cleanup block
-    meta.delete(name=block_name)
+    Variable.unset(block_name, _sync=True)
 
 
-def save_block(slurm_block: SlurmJobBlock) -> JSON:
-    block = JSON(value=slurm_block.model_dump())
-    block.save(name=f"{flow_run.get_id()}-metadata", overwrite=True)
-    return block
+def save_block(slurm_block: SlurmJobBlock) -> Variable:
+    return Variable.set(
+        name=f"{flow_run.get_id()}-metadata",
+        value=slurm_block.model_dump(),
+        overwrite=True,
+        _sync=True,
+    )
 
 
 FLOW_NAME = "nersc_streaming_flow"

@@ -3,6 +3,7 @@ import time
 
 
 from freezegun import freeze_time
+import pytest
 from pytest import MonkeyPatch
 
 
@@ -85,3 +86,23 @@ def test_failed_transfer():
     )
 
     assert result
+
+
+@pytest.mark.parametrize("recursive", [True, False, None])
+def test_start_transfer_passes_recursive_to_globus(recursive):
+    """recursive is forwarded on the transfer item; None leaves it out so Globus decides."""
+    transfer_client = MockTransferClient()
+    source_endpoint = GlobusEndpoint("123", "source.magrathea.com", "/root")
+    dest_endpoint = GlobusEndpoint("456", "dest.magrathea.com", "/root")
+
+    start_transfer(
+        transfer_client,
+        source_endpoint,
+        "/42/rec_mice.zarr",
+        dest_endpoint,
+        "/42/rec_mice.zarr",
+        recursive=recursive,
+    )
+
+    (item,) = transfer_client.transfer_data["DATA"]
+    assert item.get("recursive") == recursive
